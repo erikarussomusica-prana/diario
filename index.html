@@ -60,6 +60,65 @@
     titulo(d.diarioTitulo);
     try { localStorage.setItem(chaveT, d.diarioTitulo); } catch (e) {}
   });
+  /* MICROFONE: o Google bloqueia o microfone dentro do Apps Script; quem abre é esta página e repassa ao diário
+     a frequência (afinador) ou o texto (ditado). O som não é gravado nem enviado pelo afinador. */
+function altura(b,sr){const N=b.length;let e=0;for(let i=0;i<N;i++)e+=b[i]*b[i];if(Math.sqrt(e/N)<0.004)return 0;
+ const mx=Math.min(Math.floor(sr/36),N>>1),mn=Math.floor(sr/1500),W=N-mx,r=new Float32Array(mx+2);
+ for(let l=0;l<=mx;l++){let ac=0,m=0;for(let i=0;i<W;i++){const x=b[i],y=b[i+l];ac+=x*y;m+=x*x+y*y}r[l]=m?2*ac/m:0}
+ let l=1;while(l<mx&&r[l]>0)l++;
+ const pk=[];let top=0,at=-1;
+ for(;l<mx;l++){if(r[l]>0){if(at<0||r[l]>r[at])at=l}else if(at>=0){pk.push(at);if(r[at]>top)top=r[at];at=-1}}
+ if(at>=0&&at<mx-1){pk.push(at);if(r[at]>top)top=r[at]}
+ if(top<0.8)return 0;
+ const p=pk.find(i=>i>=mn&&r[i]>=top*0.9);if(!p)return 0;
+ const a=r[p-1],m=r[p],z=r[p+1],d=a-2*m+z;return sr/(p+(d?0.5*(a-z)/d:0))}
+  var mic = null, vez = 0, rec = null;
+  function micFechar() {
+    vez++;
+    if (!mic) return;
+    clearInterval(mic.t); mic.s.getTracks().forEach(function (t) { t.stop(); }); try { mic.c.close(); } catch (e) {} mic = null;
+  }
+  function micAbrir(manda) {
+    micFechar(); var minha = vez;
+    navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } }).then(function (s) {
+      if (minha !== vez) { s.getTracks().forEach(function (t) { t.stop(); }); return; }
+      var c = new (window.AudioContext || window.webkitAudioContext)(), an = c.createAnalyser(), b;
+      an.fftSize = 4096; b = new Float32Array(4096); c.createMediaStreamSource(s).connect(an); if (c.state !== 'running') c.resume();
+      mic = { s: s, c: c, t: setInterval(function () { an.getFloatTimeDomainData(b); manda({ prana: 'hz', f: altura(b, c.sampleRate) }); }, 70) };
+      manda({ prana: 'micAberto' });
+    }).catch(function (e) { if (minha === vez) manda({ prana: 'micErro', nome: e && e.name }); });
+  }
+  function ditarParar() { if (rec) try { rec.stop(); } catch (e) {} }
+  function ditarAbrir(manda, id) {
+    var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) return manda({ prana: 'ditadoErro', id: id, nome: 'sem-ditado' });
+    if (rec) try { rec.abort(); } catch (e) {}
+    var r = rec = new SR(); r.lang = 'pt-BR'; r.continuous = true; r.interimResults = false;
+    r.onresult = function (ev) {
+      var L = [];
+      for (var i = 0; i < ev.results.length; i++) if (ev.results[i].isFinal) {
+        var t = ev.results[i][0].transcript.trim(), u = L[L.length - 1];
+        if (!t) continue;
+        if (u && t.toLowerCase().indexOf(u.toLowerCase()) === 0) L[L.length - 1] = t; else L.push(t);
+      }
+      manda({ prana: 'ditado', id: id, linhas: L });
+    };
+    r.onerror = function (ev) { manda({ prana: 'ditadoErro', id: id, nome: ev.error }); };
+    r.onend = function () { if (rec === r) rec = null; manda({ prana: 'ditadoFim', id: id }); };
+    try { r.start(); } catch (e) { manda({ prana: 'ditadoErro', id: id, nome: 'nao-abriu' }); }
+  }
+  window.addEventListener('message', function (ev) {
+    var d = ev.data;
+    if (!d || !d.pede || !ev.source || ev.source === window || !/\.googleusercontent\.com$/.test(new URL(ev.origin).hostname)) return;
+    try { if (ev.source.top !== window) return; } catch (e) { return; }
+    var manda = function (o) { try { ev.source.postMessage(o, ev.origin); } catch (e) {} };
+    manda({ prana: 'pronto', pede: d.pede });
+    if (d.pede === 'mic') { ditarParar(); micAbrir(manda); }
+    else if (d.pede === 'micFim') micFechar();
+    else if (d.pede === 'ditar') { micFechar(); ditarAbrir(manda, d.id); }
+    else if (d.pede === 'ditarFim') ditarParar();
+  });
+  document.addEventListener('visibilitychange', function () { if (document.hidden) { micFechar(); ditarParar(); } });
   if (src) {
     var f = document.createElement('iframe');
     f.src = src;
