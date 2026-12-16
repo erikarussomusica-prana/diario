@@ -73,26 +73,31 @@ function altura(b,sr){const N=b.length;let e=0;for(let i=0;i<N;i++)e+=b[i]*b[i];
  const p=pk.find(i=>i>=mn&&r[i]>=top*0.9);if(!p)return 0;
  const a=r[p-1],m=r[p],z=r[p+1],d=a-2*m+z;return sr/(p+(d?0.5*(a-z)/d:0))}
   var mic = null, vez = 0, rec = null;
+  /* iPhone: 'playback' faz o som sair mesmo no silencioso; com microfone ou ditado volta para 'auto', senão o iPhone nega o microfone. */
+  function som(tipo) { try { if (navigator.audioSession) navigator.audioSession.type = tipo; } catch (e) {} }
+  som('playback');
   function micFechar() {
     vez++;
-    if (!mic) return;
+    if (!mic) { if (!rec) som('playback'); return; }
     clearInterval(mic.t); mic.s.getTracks().forEach(function (t) { t.stop(); }); try { mic.c.close(); } catch (e) {} mic = null;
+    if (!rec) som('playback');
   }
   function micAbrir(manda) {
-    micFechar(); var minha = vez;
+    micFechar(); var minha = vez; som('auto');
     navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } }).then(function (s) {
       if (minha !== vez) { s.getTracks().forEach(function (t) { t.stop(); }); return; }
       var c = new (window.AudioContext || window.webkitAudioContext)(), an = c.createAnalyser(), b;
       an.fftSize = 4096; b = new Float32Array(4096); c.createMediaStreamSource(s).connect(an); if (c.state !== 'running') c.resume();
       mic = { s: s, c: c, t: setInterval(function () { an.getFloatTimeDomainData(b); manda({ prana: 'hz', f: altura(b, c.sampleRate) }); }, 70) };
       manda({ prana: 'micAberto' });
-    }).catch(function (e) { if (minha === vez) manda({ prana: 'micErro', nome: e && e.name }); });
+    }).catch(function (e) { if (minha === vez) { som('playback'); manda({ prana: 'micErro', nome: e && e.name }); } });
   }
   function ditarParar() { if (rec) try { rec.stop(); } catch (e) {} }
   function ditarAbrir(manda, id) {
     var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) return manda({ prana: 'ditadoErro', id: id, nome: 'sem-ditado' });
     if (rec) try { rec.abort(); } catch (e) {}
+    som('auto');
     var r = rec = new SR(); r.lang = 'pt-BR'; r.continuous = true; r.interimResults = false;
     r.onresult = function (ev) {
       var L = [];
@@ -104,8 +109,8 @@ function altura(b,sr){const N=b.length;let e=0;for(let i=0;i<N;i++)e+=b[i]*b[i];
       manda({ prana: 'ditado', id: id, linhas: L });
     };
     r.onerror = function (ev) { manda({ prana: 'ditadoErro', id: id, nome: ev.error }); };
-    r.onend = function () { if (rec === r) rec = null; manda({ prana: 'ditadoFim', id: id }); };
-    try { r.start(); } catch (e) { manda({ prana: 'ditadoErro', id: id, nome: 'nao-abriu' }); }
+    r.onend = function () { if (rec === r) { rec = null; if (!mic) som('playback'); } manda({ prana: 'ditadoFim', id: id }); };
+    try { r.start(); } catch (e) { rec = null; som('playback'); manda({ prana: 'ditadoErro', id: id, nome: 'nao-abriu' }); }
   }
   window.addEventListener('message', function (ev) {
     var d = ev.data;
